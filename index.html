@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart Cl
+    
+<body>
+  <header>
+    <img src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='36' height='36'><rect rx='8' width='36' height='36' fill='%236ee7b7'/><text x='50%' y='50%' font-size='16' font-family='Arial' fill='%23020b08' text-anchor='middle' alignment-baseline='central'>SC</text></svg>" alt="logo" style="width:42px;height:42px;border-radius:8px;">
+    <div>
+      <h1>Smart Class Scheduler</h1>
+      <div style="font-size:13px;color:var(--muted)">Graph-coloring + logical constraints — single-file demo</div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Left: Inputs -->
+    <section class="card">
+      <h3 style="margin:0 0 8px 0">Add Class</h3>
+      <label>Class name</label>
+      <input id="className" placeholder="e.g. Math 101" />
+      <label>Teacher</label>
+      <input id="classTeacher" placeholder="e.g. Mr. Cruz" />
+      <label>Student groups (comma separated)</label>
+      <input id="classGroups" placeholder="e.g. G1,G2" />
+      <label>Preferred timeslots (optional, comma of indexes 0..5)</label>
+      <input id="classPref" placeholder="e.g. 0,1 or leave empty" />
+      <div class="controls">
+        <button onclick="addClass()">Add class</button>
+        <button onclick="addSampleData()" style="background:#fff;color:#05201a">Load sample</button>
+      </div>
+
+      <hr style="margin:12px 0;border:none;border-top:1px solid rgba(255,255,255,0.03)">
+      <h3 style="margin:0 0 8px 0">Classes</h3>
+      <div id="classesList" class="list"></div>
+
+      <hr style="margin:12px 0;border:none;border-top:1px solid rgba(255,255,255,0.03)">
+      <h3 style="margin:0 0 8px 0">Constraints</h3>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:8px">Add logical constraints (e.g. "avoid-consecutive:Math 101")</div>
+      <input id="constraintText" placeholder="e.g. not-with:Math 101|Physics 1 or avoid-consecutive:Math 101" />
+      <div class="controls">
+        <button onclick="addConstraint()">Add</button>
+        <button onclick="clearConstraints()" style="background:#ff7b7b">Clear</button>
+      </div>
+      <div id="constraintsList" class="list"></div>
+    </section>
+
+    <!-- Middle: Scheduler / visualization -->
+    <section class="card">
+      <h3>Scheduler</h3>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <div class="chip small">Timeslots: 6 (columns)</div>
+        <div class="chip small">Rooms: automatically assigned</div>
+        <div style="margin-left:auto; display:flex; gap:8px">
+          <button onclick="computeSchedule()">Compute Schedule</button>
+          <button onclick="resetData()" style="background:#ff7b7b">Reset</button>
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <div style="font-size:13px;color:var(--muted)">Schedule Grid (timeslots left-to-right). Each colored block is a "color" from graph-coloring representing a timeslot assignment.</div>
+        <div id="scheduleArea" style="margin-top:10px"></div>
+      </div>
+
+      <hr style="margin:12px 0;border:none;border-top:1px solid rgba(255,255,255,0.03)">
+      <h4 style="margin:0 0 8px 0">Debug / Log</h4>
+      <pre id="logArea">Ready.</pre>
+    </section>
+
+    <!-- Right: Legend / info -->
+    <aside class="card">
+      <h3>Legend & Info</h3>
+      <div style="margin-bottom:8px" class="constraint">Algorithm: Create conflict graph between classes (shared student groups or teacher). Then greedy graph coloring to assign timeslots. After coloring, apply logical constraints (preferred timeslots, not-with, avoid-consecutive) and try local repairs.</div>
+
+      <h4 style="margin-top:12px">Legend</h4>
+      <div class="legend" id="legend"></div>
+
+      <h4 style="margin-top:12px">Tips</h4>
+      <ul style="color:var(--muted);padding-left:18px;margin:8px 0">
+        <li>Add classes with overlapping student groups or same teacher to create conflicts.</li>
+        <li>Use constraints to ensure certain classes don't collide or avoid consecutive slots.</li>
+        <li>Click Compute Schedule to run the solver. The demo tries a greedy approach then local repairs.</li>
+      </ul>
+
+      <hr style="margin:12px 0;border:none;border-top:1px solid rgba(255,255,255,0.03)">
+      <div style="font-size:13px;color:var(--muted)">This is a demo. For production you would replace the greedy solver with a SAT/ILP solver or backtracking search for optimality.</div>
+    </aside>
+  </main>
+
+  <footer>
+    Built with graph-coloring principles. Export: copy schedule from the UI.
+  </footer>
+
+  <script>
+    // Data structures
+    let classes = []; 
+    let constraints = []; 
+    const TIMESLOTS = 6; 
+
+    // Utilities
+    function uid(prefix='c'){return prefix + Math.random().toString(36).slice(2,9)}
+
+    function log(...args){ document.getElementById('logArea').textContent = args.join(' \n '); }
+
+    function renderClasses(){
+      const list = document.getElementById('classesList'); list.innerHTML='';
+      classes.forEach(c=>{
+        const div = document.createElement('div'); div.className='item';
+        div.innerHTML = `<div><strong>${c.name}</strong> <div style="font-size:13px;color:var(--muted)">Teacher: ${c.teacher || '-'} | Groups: ${c.groups.join(',') || '-'}</div></div><div><button onclick="removeClass('${c.id}')" style="background:#ff7b7b">Del</button></div>`;
+        list.appendChild(div);
+      })
+    }
+
+    function renderConstraints(){
+      const list = document.getElementById('constraintsList'); list.innerHTML='';
+      constraints.forEach((ct,i)=>{
+        const div = document.createElement('div'); div.className='item';
+        div.innerHTML = `<div><strong>${ct.type}</strong> <div style="font-size:13px;color:var(--muted)">${ct.raw}</div></div><div><button onclick="removeConstraint(${i})" style="background:#ff7b7b">Del</button></div>`;
+        list.appendChild(div);
+      })
+    }
+
+    function addClass(){
+      const name = document.getElementById('className').value.trim();
+      if(!name){ alert('Class name required'); return }
+      const teacher = document.getElementById('classTeacher').value.trim();
+      const groups = document.getElementById('classGroups').value.split(',').map(s=>s.trim()).filter(Boolean);
+      const pref = document.getElementById('classPref').value.split(',').map(s=>parseInt(s)).filter(n=>!isNaN(n) && n>=0 && n<TIMESLOTS);
+      const c = { id: uid('c'), name, teacher, groups, pref };
+      classes.push(c); renderClasses(); log('Added class: '+name);
+      // clear inputs
+      document.getElementById('className').value=''; document.getElementById('classTeacher').value=''; document.getElementById('classGroups').value=''; document.getElementById('classPref').value='';
+    }
+
+    function removeClass(id){ classes = classes.filter(c=>c.id!==id); renderClasses(); }
+
+    function addConstraint(){
+      const raw = document.getElementById('constraintText').value.trim(); if(!raw) return;
+      // parse simple constraint forms
+      // forms supported: not-with:A|B  avoid-consecutive:A  prefer:A:0,1
+      if(raw.startsWith('not-with:')){
+        const pairs = raw.replace('not-with:','').split('|').map(s=>s.trim()).filter(Boolean);
+        constraints.push({type:'not-with', raw, args: pairs});
+      } else if(raw.startsWith('avoid-consecutive:')){
+        const cls = raw.replace('avoid-consecutive:','').trim(); constraints.push({type:'avoid-consecutive', raw, args:[cls]});
+      } else if(raw.startsWith('prefer:')){
+        // prefer:ClassName:0,1
+        const rest = raw.replace('prefer:',''); const [name,slots] = rest.split(':');
+        const sarr = (slots||'').split(',').map(s=>parseInt(s)).filter(n=>!isNaN(n));
+        constraints.push({type:'prefer', raw, args:[name.trim(), sarr]});
+      } else {
+        alert('Unsupported constraint pattern. Examples:\nnot-with:Math|Physics\navoid-consecutive:Math\nprefer:Math:0,1');
+        return
+      }
+      document.getElementById('constraintText').value=''; renderConstraints(); log('Added constraint: '+raw);
+    }
+
+    function clearConstraints(){ constraints=[]; renderConstraints(); log('Constraints cleared'); }
+    function removeConstraint(i){ constraints.splice(i,1); renderConstraints(); }
+
+    
+    function buildConflictGraph(){
+      const n = classes.length; const idx = {}; classes.forEach((c,i)=>idx[c.id]=i);
+      const adj = Array.from({length:n}, ()=> new Set());
+      for(let i=0;i<n;i++){
+        for(let j=i+1;j<n;j++){
+          const a=classes[i], b=classes[j];
+          const teacherConflict = a.teacher && b.teacher && a.teacher===b.teacher;
+          const groupConflict = a.groups.some(g=> b.groups.includes(g));
+          if(teacherConflict || groupConflict){ adj[i].add(j); adj[j].add(i); }
+        }
+      }
+      return {adj, idx};
+    }
+
+    // Greedy coloring by degree ordering
+    function greedyColoring(adj){
+      const n = adj.length; const order = [...Array(n).keys()].sort((a,b)=> adj[b].size - adj[a].size);
+      const color = Array(n).fill(null);
+      order.forEach(v=>{
+        const forbidden = new Set(); adj[v].forEach(nb=>{ if(color[nb]!==null) forbidden.add(color[nb]); });
+        // pick smallest timeslot not forbidden and respecting preferred times if any
+        const pref = classes[v].pref && classes[v].pref.length? classes[v].pref : null;
+        let chosen = null;
+        if(pref){ for(const p of pref){ if(!forbidden.has(p)){ chosen=p; break } } }
+        if(chosen===null){ for(let t=0;t<TIMESLOTS;t++){ if(!forbidden.has(t)){ chosen=t; break } } }
+        color[v]=chosen===null?0:chosen;
+      });
+      return color;
+    }
+
+    // Apply logical constraints: simple repair loop
+    function applyConstraints(color){
+      const n = classes.length; // constraints = not-with, avoid-consecutive, prefer
+      let changed = true; let tries=0; const maxTries=500;
+      while(changed && tries<maxTries){ changed=false; tries++;
+        // enforce not-with: ensure different timeslots for listed classes
+        constraints.forEach(ct=>{
+          if(ct.type==='not-with'){
+            // ct.args is list of class names; make them all different
+            const ids = ct.args.map(name=> classes.findIndex(c=>c.name===name)).filter(i=>i>=0);
+            // if any collisions, push one to another available timeslot
+            const seen = {};
+            ids.forEach(i=>{
+              const t = color[i]; if(seen[t]!==undefined){
+                // conflict: try to move current to available timeslot
+                for(let s=0;s<TIMESLOTS;s++){ if(s!==t && !ids.some(k=>color[k]===s)){ color[i]=s; changed=true; break } }
+              } else seen[t]=i;
+            })
+          } else if(ct.type==='avoid-consecutive'){
+            const name = ct.args[0]; const i = classes.findIndex(c=>c.name===name); if(i<0) return;
+            const t = color[i]; // prefer not to be adjacent to another class of same group? For demo: ensure not slot 0 followed by 1
+            // find any neighbor (conflict) that is in adjacent slot
+            for(const j of buildConflictGraph().adj[i]){
+              if(Math.abs(color[i]-color[j])===1){ // conflict for avoid-consecutive
+                // try move j to another slot
+                for(let s=0;s<TIMESLOTS;s++){ if(s!==color[i] && ![...buildConflictGraph().adj[j]].some(nb=> color[nb]===s)){ color[j]=s; changed=true; break } }
+              }
+            }
+          } else if(ct.type==='prefer'){
+            const name = ct.args[0]; const prefs = ct.args[1]; const i = classes.findIndex(c=>c.name===name); if(i<0) return;
+            if(prefs.length && !prefs.includes(color[i])){
+              // try assign a preference if free
+              for(const p of prefs){ if(![...buildConflictGraph().adj[i]].some(nb=> color[nb]===p)){ color[i]=p; changed=true; break } }
+            }
+          }
+        })
+      }
+      return color;
+    }
+
+    function computeSchedule(){
+      if(classes.length===0){ alert('Add classes first'); return }
+      log('Building conflict graph...');
+      const {adj} = buildConflictGraph();
+      log('Running greedy coloring...');
+      let color = greedyColoring(adj);
+      log('Applying logical constraints (local repair) ...');
+      color = applyConstraints(color);
+      renderSchedule(color);
+      log('Done. Colors used: '+ new Set(color).size + ' (timeslots 0..'+(TIMESLOTS-1)+')');
+    }
+
+    function renderSchedule(color){
+      // Build legend
+      const legend = document.getElementById('legend'); legend.innerHTML='';
+      const colors = ['#6ee7b7','#60a5fa','#fbbf24','#fb7185','#a78bfa','#34d399','#f472b6','#93c5fd'];
+      // schedule area: timeslot columns
+      const area = document.getElementById('scheduleArea'); area.innerHTML='';
+      const grid = document.createElement('div'); grid.className='grid-schedule';
+      for(let t=0;t<TIMESLOTS;t++){
+        const col = document.createElement('div'); col.style.display='flex'; col.style.flexDirection='column'; col.style.gap='8px';
+        const header = document.createElement('div'); header.style.fontWeight='700'; header.style.marginBottom='6px'; header.textContent = 'Slot '+t; col.appendChild(header);
+        // list classes with this color
+        classes.forEach((c,i)=>{
+          if(color[i]===t){
+            const block = document.createElement('div'); block.className='slot'; block.style.borderStyle='solid'; block.style.borderWidth='1px';
+            const bg = colors[t % colors.length]; block.style.background = 'linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01))'; block.style.borderColor = 'rgba(255,255,255,0.03)';
+            const title = document.createElement('div'); title.innerHTML = `<strong style="color:${bg};">${c.name}</strong>`;
+            const meta = document.createElement('div'); meta.style.fontSize='13px'; meta.style.color='var(--muted)'; meta.textContent = `Teacher: ${c.teacher || '-'} | Groups: ${c.groups.join(',')}`;
+            block.appendChild(title); block.appendChild(meta);
+            col.appendChild(block);
+          }
+        })
+        grid.appendChild(col);
+      }
+      area.appendChild(grid);
+
+      // legend
+      const used = new Set(color);
+      Array.from(used).sort((a,b)=>a-b).forEach(t=>{
+        const chip = document.createElement('div'); chip.className='chip'; chip.innerHTML = `Slot ${t}`; chip.style.borderLeft = '6px solid '+colors[t % colors.length]; legend.appendChild(chip);
+      })
+    }
+
+    function resetData(){ if(confirm('Reset all classes and constraints?')){ classes=[]; constraints=[]; renderClasses(); renderConstraints(); document.getElementById('scheduleArea').innerHTML=''; document.getElementById('logArea').textContent='Reset.' } }
+
+    // sample data
+    function addSampleData(){ classes = [
+      {id:uid(), name:'Math 101', teacher:'Mr. Cruz', groups:['G1','G2'], pref:[0,1]},
+      {id:uid(), name:'Physics 1', teacher:'Ms. Gomez', groups:['G2','G3'], pref:[]},
+      {id:uid(), name:'Chemistry', teacher:'Mr. Cruz', groups:['G1'], pref:[]},
+      {id:uid(), name:'History', teacher:'Ms. Reyes', groups:['G3'], pref:[]},
+      {id:uid(), name:'English', teacher:'Ms. Gomez', groups:['G1','G3'], pref:[]},
+      {id:uid(), name:'PE', teacher:'Coach Lee', groups:['G2'], pref:[4,5]}
+    ];
+    constraints = [ {type:'not-with', raw:'not-with:Math 101|Physics 1', args:['Math 101','Physics 1']}, {type:'avoid-consecutive', raw:'avoid-consecutive:Math 101', args:['Math 101']} ];
+    renderClasses(); renderConstraints(); log('Sample data loaded');
+    }
+
+    // init
+    renderClasses(); renderConstraints();
+  </script>
+</body>
+</html>
+
